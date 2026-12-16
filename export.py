@@ -1,13 +1,30 @@
+import threading
+
+import matplotlib
+matplotlib.use('Agg')  # no display on the server
 from matplotlib import pyplot as plot
 import ezdxf
 from ezdxf.addons.drawing import RenderContext, Frontend
 from ezdxf.addons.drawing.matplotlib import MatplotlibBackend
 from ezdxf.addons.drawing.properties import LayoutProperties
 from ezdxf.addons.drawing.config import Configuration
+import logging
+
+logger = logging.getLogger(__name__)
+
+
+# pyplot keeps global state: only one PDF is rendered at a time
+_render_lock = threading.Lock()
 
 
 def generate_pdf(input_dxf, output_pdf):
+    with _render_lock:
+        _generate_pdf(input_dxf, output_pdf)
+
+
+def _generate_pdf(input_dxf, output_pdf):
     config = Configuration.defaults()
+    fig = None
     try:
         doc = ezdxf.readfile(input_dxf)
         layout = doc.modelspace()
@@ -29,6 +46,8 @@ def generate_pdf(input_dxf, output_pdf):
         fig.savefig(
             output_pdf, dpi=72, facecolor=ax.get_facecolor()
         )
-        plot.close(fig)
     except IOError:
-        print("File system related error")
+        logger.exception("File system related error")
+    finally:
+        if fig is not None:
+            plot.close(fig)

@@ -195,7 +195,7 @@ def gen_logo(doc):
                 gray_hatch.paths.add_polyline_path(row, is_closed=True, flags=ezdxf.const.BOUNDARY_PATH_OUTERMOST)
 
 
-def cad_write(formatted_data, project_number, project_name, switchboard):
+def cad_write(formatted_data, project_number, project_name, switchboard, dxf_path="output/template.dxf"):
     # Create a new drawing in the DXF format of AutoCAD 2010
     doc = ezdxf.new('R2000', setup=True)
 
@@ -265,12 +265,13 @@ def cad_write(formatted_data, project_number, project_name, switchboard):
             nb_en_ref = msp.add_blockref('NB_EN', (55, 96.875), dxfattribs={
                 'xscale': 0.75,
                 'yscale': 0.75})
-            value['Q'] = "QX0"
-            value['NAME'] = "EINSPEISUNG"
-            value['DU'] = "dU=0%"
+            # Attribute tags of the block are lower case ('q', 'name', 'du')
+            value['q'] = "QX0"
+            value['name'] = "EINSPEISUNG"
+            value['du'] = "dU=0%"
             nb_en_ref.add_auto_attribs(value)
 
     msp.add_line((55, 155), (x_feed - 16, 155), dxfattribs=style_electro)
 
     # Save the drawing.
-    doc.saveas("output/template.dxf")
+    doc.saveas(dxf_path)

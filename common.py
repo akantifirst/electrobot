@@ -7,6 +7,7 @@ from aiogram.types import KeyboardButton
 from aiogram.utils.keyboard import ReplyKeyboardBuilder
 
 from config import (
+    BASE_DIR,
     LAYING,
     LAYING_TYPES)
 
@@ -15,8 +16,9 @@ def csv_read(path: str) -> list:
     """
         Write csv content to nested list
     """
-    csv_reader = csv.reader(open(os.path.join(path), 'r', encoding="utf-8"), delimiter=';')
-    return [row for row in csv_reader]
+    # Relative paths are resolved against the bot folder, not the current working directory
+    with open(os.path.join(BASE_DIR, path), 'r', encoding="utf-8") as csv_file:
+        return [row for row in csv.reader(csv_file, delimiter=';')]
 
 
 def load_provided(message_text: str):
@@ -25,6 +27,9 @@ def load_provided(message_text: str):
         "23kw", "23a" -> load provided;
         "kw", "a", "23 kw", "23 a", "foo" -> load not provided;
     """
+    if not message_text:
+        # Messages without text (stickers, photos, files)
+        return None
     message_text = message_text.lower()
     load_pattern = r'[0-9]kw |[0-9]kw$|[0-9]a$|[0-9]a '
     return re.search(load_pattern, message_text)
@@ -60,6 +65,9 @@ def laying_provided(message_text: str, find_ref=False, just_match=True):
         just_match: whether to return matched laying type or return just match
     """
     laying_types = LAYING_TYPES
+    if not message_text:
+        # Messages without text (stickers, photos, files)
+        return None
 
     # If we need to convert short description to laying type reference
     if find_ref:

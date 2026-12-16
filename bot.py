@@ -1,5 +1,8 @@
 # Common python libraries
 import asyncio
+import logging
+import os
+import tempfile
 
 # Frameworks
 from aiogram import (
@@ -23,20 +26,32 @@ from aiogram.types import (
 # Project files
 from config import (
     TOKEN,
+    BASE_DIR,
     LAYING_TYPES,
     LAYING)
 from common import (
     keyboard_laying,
     laying_provided,
     load_provided,
-    get_name)
+    get_name,
+    csv_read)
 from calc import (
     parse_input,
     calc,
     format_values,
     parse_project,
     summary)
+from reverse import (
+    section_provided,
+    parse_reverse,
+    reverse_calc,
+    format_reverse)
 
+
+logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(name)s: %(message)s')
+logger = logging.getLogger('electrobot')
+OUTPUT_DIR = os.path.join(BASE_DIR, 'output')
+os.makedirs(OUTPUT_DIR, exist_ok=True)
 
 dispatcher = Dispatcher()
 laying_types = LAYING_TYPES
@@ -73,7 +88,7 @@ async def process_help(message: Message, state: FSMContext):
     await message.answer('<b>Willkomen zu Electrobot</b>.\n\n'
                          'Dieses Program ist geeignet um schnell den Kabelquerschnitt, den Spannungsfall, '
                          'oder den LS-Schalter sowie andere Parameter für ein oder auch für mehrere '
-                         'Stromkreise zu ermitteln. Das Programm hat 2 Modi:\n',
+                         'Stromkreise zu ermitteln. Das Programm hat 3 Modi:\n',
                          reply_markup=ReplyKeyboardRemove(),
                          parse_mode='HTML')
 
@@ -86,7 +101,7 @@ async def process_help(message: Message, state: FSMContext):
                          'Verlegeart, oder zulässiger Spannungsfall, definieren.\n\n'
                          'Еine vollständige Liste der möglichen Optionen ist per Befehl /param verfügbar. '
                          'Wenn die in der Benutzereingabe fehlen, werden in der Berechnung '
-                         'die Ursprungsparameter (siehe /optionen) benutzt.\n',
+                         'die Ursprungsparameter (siehe /opt) benutzt.\n',
                          reply_markup=ReplyKeyboardRemove(),
                          parse_mode='HTML')
 
@@ -105,6 +120,20 @@ async def process_help(message: Message, state: FSMContext):
                          'Auflistung aller Stromkreise.',
                          reply_markup=ReplyKeyboardRemove(),
                          parse_mode='HTML')
+
+    await message.answer(HELP_REVERSE, reply_markup=ReplyKeyboardRemove(), parse_mode='HTML')
+
+
+HELP_REVERSE = ('<b>Modus 3. Rückrechnung aus dem Kabelquerschnitt</b>\n\n'
+                'Geben Sie den Querschnitt ein (statt Leistung oder Strom). Der Bot ermittelt '
+                'die Belastbarkeit Iz, das größte zulässige Schutzorgan (In ≤ Iz), die maximale '
+                'Leistung und die maximale Kabellänge (Spannungsfall und Abschaltbedingung).\n\n'
+                'Beispiele: <i>"5x16mm2"</i>, <i>"3x2,5 b2"</i>, <i>"16mm² e1 45m"</i>, '
+                '<i>"2x5x240 f2 1%"</i>, <i>"5x10 20a"</i>\n\n'
+                '3x… oder 2x… = 230V, sonst 400V (oder Spannung angeben, z.B. 230v). '
+                '"2x5x240" = 2 parallele Kabel 5x240mm². Mit Strom/Leistung (z.B. 20a, 11kw) wird '
+                'Ib ≤ In ≤ Iz geprüft und die Länge für Ib berechnet. Weitere Parameter wie im Modus 1 '
+                '(siehe /param).')
 
 
 @dispatcher.message(F.text.casefold().in_({'/param', 'param'}))
@@ -155,8 +184,23 @@ async def process_param(message: Message, state: FSMContext):
                          parse_mode='HTML')
 
 
+@dispatcher.message(F.text.casefold().in_({'/quer', 'quer', '/querschnitt', 'querschnitt'}))
+async def process_reverse_help(message: Message, state: FSMContext):
+    await state.clear()
+    await message.answer(HELP_REVERSE, reply_markup=ReplyKeyboardRemove(), parse_mode='HTML')
+
+
+@dispatcher.message(F.text.casefold().in_({'/verl', 'verl'}))
+async def process_laying_types(message: Message, state: FSMContext):
+    await state.clear()
+    rows = csv_read(r'db/LAYING.csv')
+    await message.answer('<b>Verlegearten</b>\n\n' + '\n'.join(f'{row[0].upper()}: {row[1]}' for row in rows),
+                         reply_markup=ReplyKeyboardRemove(),
+                         parse_mode='HTML')
+
+
 @dispatcher.message(F.text.casefold().in_({'/opt', 'opt'}))
-async def process_param(message: Message, state: FSMContext):
+async def process_options(message: Message, state: FSMContext):
     await state.clear()
     await message.answer('Diese Sektion ist derzeit in Bearbeitung ',
                          reply_markup=ReplyKeyboardRemove(),
@@ -226,15 +270,37 @@ async def process_result(message: Message, state: FSMContext):
                              'project_name': project_name,
                              'switchboard': switchboard})
     raw_data = await state.get_data()
+    await state.clear()
     await message.answer(f"Fertig! Unten ist das NSHV-Schema und\n"
                          f"die NSHV-Berechnung für das Projekt\n"
                          f"{project_number} {project_name}",
                          reply_markup=ReplyKeyboardRemove())
-    dxf_path, pdf_path = summary(raw_data)
     filename = f"{project_number} {project_name}, {switchboard}"
-    await message.answer_document(FSInputFile(dxf_path, filename=f"{filename}.dxf"))
-    await message.answer_document(FSInputFile(pdf_path, filename=f"{filename}.pdf"))
-    await state.clear()
+    try:
+        # One temporary folder per request (parallel users), CAD/PDF generation outside the event loop
+        with tempfile.TemporaryDirectory(dir=OUTPUT_DIR) as out_dir:
+            dxf_path, pdf_path = await asyncio.to_thread(summary, raw_data, out_dir)
+            await message.answer_document(FSInputFile(dxf_path, filename=f"{filename}.dxf"))
+            await message.answer_document(FSInputFile(pdf_path, filename=f"{filename}.pdf"))
+    except Exception:
+        logger.exception('Scheme generation failed for %s', filename)
+        await message.answer('Ein Fehler ist bei der Erstellung des Schemas aufgetreten. '
+                             'Überprüfen Sie bitte die Angaben der Stromkreise und versuchen Sie es erneut (/hv).')
+
+
+@dispatcher.message(StateFilter(None), lambda message: section_provided(message.text))
+async def process_reverse(message: Message):
+    try:
+        data = parse_reverse(message.text)
+        if data is None:
+            raise ValueError('Überprüfen Sie bitte die Richtigkeit Ihrer Angaben.')
+        result = reverse_calc(data)
+        await message.answer(format_reverse(data, result), parse_mode='HTML')
+    except ValueError as error:
+        await message.reply(f'{error}\nBeispiel: <i>5x16mm2 e1 30m</i> (siehe /quer)', parse_mode='HTML')
+    except Exception:
+        logger.exception('Reverse calculation failed: %s', message.text)
+        await message.reply('Ein Fehler ist aufgetreten. Überprüfen Sie bitte die Richtigkeit Ihrer Angaben.')
 
 
 @dispatcher.message(Form.laying)
@@ -243,6 +309,16 @@ async def process_result(message: Message, state: FSMContext):
 async def process_error(message: Message) -> None:
     await message.answer('Überprüfen Sie bitte die Richtigkeit Ihrer Angaben. '
                          'Probieren Sie es noch mal:', reply_markup=ReplyKeyboardRemove())
+
+
+def quick_hints(fdata: dict) -> str:
+    """Explanations for values that could not be determined ('?')"""
+    hints = []
+    if '?' in fdata['section']:
+        hints.append('Kein Querschnitt bis 7 parallele Kabel gefunden: Länge, Spannungsfall oder Verlegeart prüfen.')
+    if '?' in fdata['cb_type']:
+        hints.append('Der Strom ist größer als das größte Schutzorgan in der Tabelle.')
+    return ''.join(f'\n\n{hint}' for hint in hints)
 
 
 @dispatcher.message(StateFilter(None))
@@ -265,12 +341,15 @@ async def process_message(message: Message):
                              f'Schutzorgan:   {fdata["cb"]}\n'
                              f'S.-organ Typ:  {fdata["cb_type"]}\n'
                              f'Auslöser:      {fdata["release"]}\n'
-                             f'Ausl.-strom:   {fdata["ib"]}</code>',
+                             f'Ausl.-strom:   {fdata["ib"]}</code>' + quick_hints(fdata),
                              parse_mode='HTML')
 
-    except (TypeError, ValueError):
+    except Exception:
+        logger.info('Quick calculation failed: %s', message.text, exc_info=True)
         await message.reply('Ein Fehler ist aufgetreten. Überprüfen Sie bitte die Richtigkeit Ihrer Angaben.')
 
 
 if __name__ == "__main__":
+    if not TOKEN:
+        raise SystemExit('Kein Bot-Token: Umgebungsvariable ELECTROBOT_TOKEN setzen oder Datei token.txt anlegen.')
     asyncio.run(dispatcher.start_polling(Bot(token=TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))))
