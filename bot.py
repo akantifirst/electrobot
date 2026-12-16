@@ -6,8 +6,11 @@ from aiogram import (
     Bot,
     Dispatcher,
     F)
-from aiogram.dispatcher.fsm.context import FSMContext
-from aiogram.dispatcher.fsm.state import (
+from aiogram.client.default import DefaultBotProperties
+from aiogram.enums import ParseMode
+from aiogram.filters import StateFilter
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import (
     State,
     StatesGroup)
 from aiogram.types import (
@@ -242,7 +245,7 @@ async def process_error(message: Message) -> None:
                          'Probieren Sie es noch mal:', reply_markup=ReplyKeyboardRemove())
 
 
-@dispatcher.message(state=None)
+@dispatcher.message(StateFilter(None))
 async def process_message(message: Message):
     try:
         parsed_data = parse_input(message.text)
@@ -270,4 +273,4 @@ async def process_message(message: Message):
 
 
 if __name__ == "__main__":
-    asyncio.run(dispatcher.start_polling(Bot(token=TOKEN, parse_mode="HTML")))
+    asyncio.run(dispatcher.start_polling(Bot(token=TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))))

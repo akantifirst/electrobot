@@ -1,0 +1,9 @@
+aiogram==3.31.0
+aiohttp==3.14.3
+aiofiles==25.1.0
+ezdxf==1.4.4
+matplotlib==3.11.2
+numpy==2.5.3
+pillow==12.3.0
+pydantic==2.13.5
+magic-filter==1.0.12
